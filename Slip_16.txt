@@ -1,0 +1,461 @@
+==============================================================================
+SLIP NO 16
+Lab Course on Mobile Applications & Services (2416MJCP104) - F.Y. M.Sc. Cyber Security
+Rishabh Manoj Patil | Roll No. FP1118
+==============================================================================
+
+==============================================================================
+Q1. Push notifications using Firebase Cloud Messaging (setup, sending, receiving in background/closed state, customization)
+==============================================================================
+
+EXPECTED OUTPUT: The three buttons raise customised local notifications (message / update / reminder). Messages sent from the Firebase console arrive even when the app is in the background or closed.
+
+PROJECT SETUP: New Project > Empty Views Activity > Language: Java > Package: com.example.slipapp > Min SDK 24
+Replace the default MainActivity.java, activity_main.xml and AndroidManifest.xml; add the other files shown.
+
+FIREBASE SETUP:
+  - Create a project at https://console.firebase.google.com and add an Android app with package name com.example.slipapp.
+  - Download google-services.json and paste it into the app/ folder (Project view).
+  - Project-level build.gradle.kts -> plugins { id("com.google.gms.google-services") version "4.4.2" apply false }
+  - App-level build.gradle.kts -> plugins { id("com.google.gms.google-services") }
+  - Add the dependencies listed below, then click Sync Now. Make sure the emulator/phone has internet access.
+  - Run the app on an emulator with Google Play services (or a real phone) and ALLOW notifications.
+  - SEND a notification: Firebase console -> Engage -> Messaging -> Create your first campaign -> Firebase Notification messages -> enter title/text -> Send test message -> paste the FCM token shown in the app (or target topic 'all').
+  - To test customization add Custom data: type = message / update / reminder (shown when the app is in the foreground via onMessageReceived).
+  - Background / closed app: FCM automatically shows notification messages in the system tray; tapping it opens MainActivity.
+
+--- app/build.gradle.kts (add inside dependencies) ---
+dependencies {
+    implementation(platform("com.google.firebase:firebase-bom:33.1.2"))
+    implementation("com.google.firebase:firebase-messaging")
+}
+
+------------------------------------------------------------------------------
+FILE: app/src/main/java/com/example/slipapp/MainActivity.java
+------------------------------------------------------------------------------
+package com.example.slipapp;
+
+import android.Manifest;
+import android.content.pm.PackageManager;
+import android.os.Build;
+import android.os.Bundle;
+import android.widget.TextView;
+import android.widget.Toast;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.appcompat.app.AppCompatActivity;
+import com.google.firebase.messaging.FirebaseMessaging;
+
+public class MainActivity extends AppCompatActivity {
+    private TextView tvToken;
+
+    private final ActivityResultLauncher<String> permissionLauncher =
+            registerForActivityResult(new ActivityResultContracts.RequestPermission(), granted ->
+                    Toast.makeText(this, granted ? "Notifications allowed" : "Notifications denied", Toast.LENGTH_SHORT).show());
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        setContentView(R.layout.activity_main);
+
+        NotificationHelper.createChannel(this);
+        tvToken = findViewById(R.id.tvToken);
+
+        // 1. Android 13+ runtime permission
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED) {
+            permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS);
+        }
+
+        // 2. Get the FCM registration token (paste it in Firebase console -> Send test message)
+        FirebaseMessaging.getInstance().getToken().addOnCompleteListener(task -> {
+            if (task.isSuccessful()) tvToken.setText("FCM Token:\n" + task.getResult());
+            else tvToken.setText("Could not get token");
+        });
+
+        // 3. Subscribe to a topic so we can broadcast to all users
+        FirebaseMessaging.getInstance().subscribeToTopic("all");
+
+        // 4. Customised notifications for app events (local triggers)
+        findViewById(R.id.btnMessage).setOnClickListener(v ->
+                NotificationHelper.show(this, "message", "Rishabh", "Hi! Are you coming to the lab today?"));
+        findViewById(R.id.btnUpdate).setOnClickListener(v ->
+                NotificationHelper.show(this, "update", "Version 2.0", "A new version of the app is available."));
+        findViewById(R.id.btnReminder).setOnClickListener(v ->
+                NotificationHelper.show(this, "reminder", "Practical Exam", "Your Mobile Applications practical starts at 10 AM."));
+    }
+}
+
+
+------------------------------------------------------------------------------
+FILE: app/src/main/java/com/example/slipapp/MyFirebaseMessagingService.java
+------------------------------------------------------------------------------
+package com.example.slipapp;
+
+import android.util.Log;
+import androidx.annotation.NonNull;
+import com.google.firebase.messaging.FirebaseMessagingService;
+import com.google.firebase.messaging.RemoteMessage;
+
+public class MyFirebaseMessagingService extends FirebaseMessagingService {
+
+    /** Called when a message arrives while the app is in the FOREGROUND (or for data messages). */
+    @Override
+    public void onMessageReceived(@NonNull RemoteMessage message) {
+        String type = message.getData().get("type");          // custom key: message / update / reminder
+        String title = "Notification";
+        String body = "";
+
+        if (message.getNotification() != null) {
+            title = message.getNotification().getTitle();
+            body = message.getNotification().getBody();
+        } else if (!message.getData().isEmpty()) {
+            title = message.getData().get("title");
+            body = message.getData().get("body");
+        }
+        NotificationHelper.show(this, type, title, body);
+    }
+
+    @Override
+    public void onNewToken(@NonNull String token) {
+        Log.d("FCM", "New token generated");
+        // send the token to your server here if needed
+    }
+}
+
+
+------------------------------------------------------------------------------
+FILE: app/src/main/java/com/example/slipapp/NotificationHelper.java
+------------------------------------------------------------------------------
+package com.example.slipapp;
+
+import android.Manifest;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.os.Build;
+import androidx.core.app.NotificationCompat;
+
+public class NotificationHelper {
+    public static final String CHANNEL_ID = "slip_channel";
+
+    public static void createChannel(Context ctx) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            NotificationChannel ch = new NotificationChannel(CHANNEL_ID, "General Notifications",
+                    NotificationManager.IMPORTANCE_HIGH);
+            ch.setDescription("Messages, updates and reminders");
+            ctx.getSystemService(NotificationManager.class).createNotificationChannel(ch);
+        }
+    }
+
+    /** type = message | update | reminder -> customised title and icon */
+    public static void show(Context ctx, String type, String title, String body) {
+        if (Build.VERSION.SDK_INT >= 33 && ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED) {
+            return;                                   // user has not allowed notifications
+        }
+        createChannel(ctx);
+
+        int icon = android.R.drawable.ic_dialog_info;
+        if ("message".equals(type)) {
+            icon = android.R.drawable.ic_dialog_email;
+            title = "New Message: " + title;
+        } else if ("update".equals(type)) {
+            icon = android.R.drawable.stat_sys_download_done;
+            title = "App Update: " + title;
+        } else if ("reminder".equals(type)) {
+            icon = android.R.drawable.ic_popup_reminder;
+            title = "Reminder: " + title;
+        }
+
+        Intent intent = new Intent(ctx, MainActivity.class);
+        intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        PendingIntent pi = PendingIntent.getActivity(ctx, 0, intent,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+
+        NotificationCompat.Builder builder = new NotificationCompat.Builder(ctx, CHANNEL_ID)
+                .setSmallIcon(icon)
+                .setContentTitle(title)
+                .setContentText(body)
+                .setStyle(new NotificationCompat.BigTextStyle().bigText(body))
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setAutoCancel(true)
+                .setContentIntent(pi);
+
+        ctx.getSystemService(NotificationManager.class)
+                .notify((int) System.currentTimeMillis(), builder.build());
+    }
+}
+
+
+------------------------------------------------------------------------------
+FILE: app/src/main/res/layout/activity_main.xml
+------------------------------------------------------------------------------
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+<LinearLayout android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:padding="24dp">
+
+    <TextView
+        android:id="@+id/tvTitle"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:text="Push Notifications (FCM)"
+        android:textSize="22sp"
+        android:textStyle="bold"
+        android:gravity="center" />
+    <Button
+        android:id="@+id/btnMessage"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:text="NEW MESSAGE NOTIFICATION" />
+    <Button
+        android:id="@+id/btnUpdate"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:text="APP UPDATE NOTIFICATION" />
+    <Button
+        android:id="@+id/btnReminder"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:text="REMINDER NOTIFICATION" />
+    <TextView
+        android:id="@+id/tvToken"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:text="Fetching token..."
+        android:textSize="12sp" />
+
+</LinearLayout>
+
+</ScrollView>
+
+------------------------------------------------------------------------------
+FILE: app/src/main/AndroidManifest.xml
+------------------------------------------------------------------------------
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <application
+        android:allowBackup="false"
+        android:label="FCM Notifications"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.AppCompat.Light.DarkActionBar">
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_channel_id"
+            android:value="slip_channel" />
+
+        <service
+            android:name=".MyFirebaseMessagingService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
+
+        <activity android:name=".MainActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+    </application>
+
+</manifest>
+
+
+
+==============================================================================
+Q2. Read a positive number and display its factorial on the next activity (Use Intent)
+==============================================================================
+
+EXPECTED OUTPUT: Enter 5 and tap SUBMIT; the next screen shows 'Factorial of 5 = 120'.
+
+PROJECT SETUP: New Project > Empty Views Activity > Language: Java > Package: com.example.slipapp > Min SDK 24
+Replace the default MainActivity.java, activity_main.xml and AndroidManifest.xml; add the other files shown.
+
+------------------------------------------------------------------------------
+FILE: app/src/main/java/com/example/slipapp/MainActivity.java
+------------------------------------------------------------------------------
+package com.example.slipapp;
+
+import android.content.Intent;
+import android.os.Bundle;
+import android.widget.Button;
+import android.widget.EditText;
+import androidx.appcompat.app.AppCompatActivity;
+
+public class MainActivity extends AppCompatActivity {
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        setContentView(R.layout.activity_main);
+
+        EditText etNumber = findViewById(R.id.etNumber);
+        Button btnFact = findViewById(R.id.btnFact);
+
+        btnFact.setOnClickListener(v -> {
+            String s = etNumber.getText().toString().trim();
+            if (s.isEmpty()) { etNumber.setError("Enter a positive number"); return; }
+            int n;
+            try {
+                n = Integer.parseInt(s);
+            } catch (NumberFormatException e) {
+                etNumber.setError("Enter a valid whole number");
+                return;
+            }
+            if (n <= 0 || n > 1000) {
+                etNumber.setError("Enter a number between 1 and 1000");
+                return;
+            }
+            Intent intent = new Intent(MainActivity.this, ResultActivity.class);
+            intent.putExtra("number", n);
+            startActivity(intent);
+        });
+    }
+}
+
+
+------------------------------------------------------------------------------
+FILE: app/src/main/java/com/example/slipapp/ResultActivity.java
+------------------------------------------------------------------------------
+package com.example.slipapp;
+
+import android.os.Bundle;
+import android.widget.TextView;
+import androidx.appcompat.app.AppCompatActivity;
+import java.math.BigInteger;
+
+public class ResultActivity extends AppCompatActivity {
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        setContentView(R.layout.activity_result);
+
+        int n = getIntent().getIntExtra("number", 0);
+        if (n <= 0 || n > 1000) {          // never trust incoming extras
+            finish();
+            return;
+        }
+        ((TextView) findViewById(R.id.tvFactorial)).setText("Factorial of " + n + " = " + factorial(n));
+    }
+
+    private static BigInteger factorial(int n) {
+        BigInteger result = BigInteger.ONE;
+        for (int i = 2; i <= n; i++) {
+            result = result.multiply(BigInteger.valueOf(i));
+        }
+        return result;
+    }
+}
+
+
+------------------------------------------------------------------------------
+FILE: app/src/main/res/layout/activity_main.xml
+------------------------------------------------------------------------------
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:padding="24dp">
+
+    <TextView
+        android:id="@+id/tvTitle"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:text="Factorial"
+        android:textSize="22sp"
+        android:textStyle="bold"
+        android:gravity="center" />
+    <EditText
+        android:id="@+id/etNumber"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:hint="Enter a positive number"
+        android:inputType="number" />
+    <Button
+        android:id="@+id/btnFact"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:text="SUBMIT" />
+
+</LinearLayout>
+
+------------------------------------------------------------------------------
+FILE: app/src/main/res/layout/activity_result.xml
+------------------------------------------------------------------------------
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+<LinearLayout android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:padding="24dp">
+
+    <TextView
+        android:id="@+id/tvHead"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:text="Result"
+        android:textSize="22sp"
+        android:textStyle="bold"
+        android:gravity="center" />
+    <TextView
+        android:id="@+id/tvFactorial"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:text=""
+        android:textSize="18sp" />
+
+</LinearLayout>
+
+</ScrollView>
+
+------------------------------------------------------------------------------
+FILE: app/src/main/AndroidManifest.xml
+------------------------------------------------------------------------------
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application
+        android:allowBackup="false"
+        android:label="Factorial"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.AppCompat.Light.DarkActionBar">
+
+        <activity android:name=".MainActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <activity android:name=".ResultActivity" android:exported="false" />
+
+    </application>
+
+</manifest>
+

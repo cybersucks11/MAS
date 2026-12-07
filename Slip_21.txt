@@ -1,0 +1,390 @@
+==============================================================================
+SLIP NO 21
+Lab Course on Mobile Applications & Services (2416MJCP104) - F.Y. M.Sc. Cyber Security
+Rishabh Manoj Patil | Roll No. FP1118
+==============================================================================
+
+==============================================================================
+Q1. Detailed Penetration Testing Report for the Mobile Application (without actual implementation)
+==============================================================================
+
+
+1. DOCUMENT CONTROL
+-------------------
+  | Field | Value
+  | Report title | Mobile Application Penetration Testing Report - MovieDetails
+  | Tester | Rishabh Manoj Patil (M.Sc. Cyber Security, Roll No. FP1118)
+  | Test type | Grey-box, paper-based assessment (no actual exploitation performed)
+  | Platform | Android (Java)
+  | Standards | OWASP MASVS / MASTG, OWASP Mobile Top 10 (2024)
+
+
+2. EXECUTIVE SUMMARY
+--------------------
+This report documents a planned penetration test of the movie details app. The test was carried out as a design/code analysis - the attacks are described and their expected results are documented, but no live exploitation was performed. 9 potential vulnerabilities were identified: 0 High, 5 Medium and 4 Low/Informational.
+
+3. SCOPE AND APPLICATION DESCRIPTION
+------------------------------------
+Scope: the application of Q.2 (Movie details app).
+The user enters Movie Name, Release Year and Collection. The details are sent through an Intent and displayed on the next activity.
+  | Item | Details
+  | In scope | APK, AndroidManifest.xml, activities, layouts, Intent communication, local data handling
+  | Out of scope | Backend servers, third-party libraries, social engineering
+  | Data flow | EditText fields -> Intent extras -> MovieDetailsActivity -> TextViews
+  | Sensitive data | Non-sensitive movie data typed by the user (no personal data, no network).
+
+
+4. METHODOLOGY
+--------------
+  * Information gathering: identify package name, permissions, components and SDK versions (aapt, apkanalyzer).
+  * Static analysis: decompile with jadx / apktool, review the manifest and run MobSF to detect insecure configuration and hard-coded secrets.
+  * Dynamic analysis: run on an emulator with adb, Frida and objection; observe logs (logcat), storage and runtime behaviour.
+  * Platform interaction: test exported components with drozer and adb 'am start' using crafted Intent extras.
+  * Network testing: proxy traffic through Burp Suite (not applicable if the app is offline).
+  * Reporting: rate each issue by likelihood x impact (OWASP risk rating) and recommend remediation.
+
+5. TOOLS PLANNED
+----------------
+  | Tool | Purpose
+  | MobSF | Automated static / dynamic analysis
+  | jadx / apktool | Decompile APK, read smali and resources
+  | adb / logcat | Install, launch components, read logs, pull app data
+  | drozer | Enumerate and attack exported components
+  | Frida / objection | Runtime hooking, bypass checks
+  | Burp Suite | Intercept network traffic
+  | Android Studio Profiler | Memory / CPU behaviour
+
+
+6. TEST PLAN (EXPECTED OBSERVATIONS)
+------------------------------------
+  | TC | Test case | Method | Expected result
+  | T1 | Manifest review | jadx / MobSF | allowBackup, debuggable flag and exported components flagged
+  | T2 | Invalid / extreme input | Manual + adb input text | Crash or error on empty, long or malformed input
+  | T3 | Intent tampering | adb shell am start -n <pkg>/.SecondActivity --es key value | Activity opens with attacker-controlled data if exported
+  | T4 | Local data & logs | adb logcat, adb backup | Sensitive values visible in logs / backup
+  | T5 | Reverse engineering | jadx, apktool | Readable code, no obfuscation
+  | T6 | Runtime manipulation | Frida hook on handler methods | Validation and checks can be bypassed
+  | T7 | Screen exposure | Screenshot / recent apps | Sensitive screen captured (no FLAG_SECURE)
+
+
+7. FINDINGS SUMMARY
+-------------------
+  | ID | Vulnerability | Risk | OWASP Mobile Top 10 mapping
+  | M-01 | Missing validation of year and collection | Medium | M4: Insufficient Input/Output Validation
+  | M-02 | Potential injection if data is later stored or shown in a WebView | Medium | M4: Insufficient Input/Output Validation
+  | G-01 | Application backup enabled (android:allowBackup="true") | Medium | M9: Insecure Data Storage
+  | G-03 | Secondary activities not explicitly protected (exported flag) | Medium | M8: Security Misconfiguration
+  | G-04 | Intent extras trusted without validation | Medium | M4: Insufficient Input/Output Validation
+  | M-03 | Extras tampering / null values | Low | M7: Insufficient Binary Protections
+  | G-02 | No code obfuscation / shrinking in release build | Low | M7: Insufficient Binary Protections
+  | G-05 | No screenshot / screen-recording or recent-apps protection | Low | M9: Insecure Data Storage
+  | G-06 | Missing root/emulator and tamper detection | Info | M7: Insufficient Binary Protections
+
+
+8. DETAILED FINDINGS
+--------------------
+
+M-01  Missing validation of year and collection  [Risk: Medium]
+Affected component: MainActivity (Submit handler)
+Description: Year can be 'abcd' or 99999, collection can be negative or extremely long, and empty values are accepted.
+Proposed attack (not executed): Provide malformed, over-long and special-character values in every field and observe acceptance or crash.
+Impact: Logic errors, UI overflow and poor data integrity.
+Remediation: Validate with a regex/range (1888 - current year) and bounded length.
+
+    if (!year.matches("(19|20)\\d{2}")) { etYear.setError("Invalid year"); return; }
+
+
+M-02  Potential injection if data is later stored or shown in a WebView  [Risk: Medium]
+Affected component: Future persistence layer
+Description: Free text (movie name) is trusted. If it is later put into SQL or HTML, special characters (' " ) lead to SQL injection / XSS.
+Proposed attack (not executed): Enter special characters (' "  ;) in free-text fields and observe how a future SQL/WebView sink would treat them.
+Impact: Data corruption, data theft or script execution in a WebView.
+Remediation: Use parameterised queries (Room / ContentValues) and escape output; never concatenate user input into SQL or HTML.
+
+    db.execSQL("INSERT INTO movie(name) VALUES (?)", new Object[]{ name });
+
+
+G-01  Application backup enabled (android:allowBackup="true")  [Risk: Medium]
+Affected component: AndroidManifest.xml
+Description: The default project template leaves allowBackup enabled, so app data can be extracted with 'adb backup' or cloud backup.
+Proposed attack (not executed): Run 'adb backup -f data.ab ' and extract the archive to read application data.
+Impact: Anyone with physical/USB access can copy app data (inputs, preferences, databases) without root.
+Remediation: Disable backup, or exclude sensitive files with data-extraction rules.
+
+    <application
+        android:allowBackup="false"
+        android:fullBackupContent="false" ... >
+
+
+G-03  Secondary activities not explicitly protected (exported flag)  [Risk: Medium]
+Affected component: AndroidManifest.xml
+Description: Activities that have no intent-filter must be android:exported="false". If exported (or declared with an intent-filter) any installed app can start them with crafted extras.
+Proposed attack (not executed): Run 'adb shell am start -n com.example.slipapp/.SecondActivity' (or drozer 'run app.activity.start') to open the internal screen directly.
+Impact: A malicious app can open internal screens directly, bypassing earlier validation steps.
+Remediation: Set android:exported="false" for every internal activity; keep true only for the launcher.
+
+    <activity android:name=".SecondActivity" android:exported="false" />
+
+
+G-04  Intent extras trusted without validation  [Risk: Medium]
+Affected component: Receiving Activity (getIntent().getXxxExtra)
+Description: The second activity reads extras and uses them directly. Missing/tampered/null values are not checked.
+Proposed attack (not executed): Launch the activity with adb using crafted extras (e.g. --es key '' or an extremely long value) and observe crashes or injected content.
+Impact: Crashes (NullPointerException), logic errors or injected content if the activity is ever exported or launched through adb.
+Remediation: Validate type, range and null-ness of every extra and finish() on invalid data.
+
+    String v = getIntent().getStringExtra("key");
+    if (v == null || v.length() > 100) { finish(); return; }
+
+
+M-03  Extras tampering / null values  [Risk: Low]
+Affected component: MovieDetailsActivity
+Description: The details activity prints extras without a null or length check ('null' text is shown if an extra is missing).
+Proposed attack (not executed): Launch the activity with adb using crafted extras (e.g. --es key '' or an extremely long value) and observe crashes or injected content.
+Impact: Unexpected UI behaviour or crash.
+Remediation: Null-check and length-check every extra.
+
+G-02  No code obfuscation / shrinking in release build  [Risk: Low]
+Affected component: app/build.gradle(.kts)
+Description: minifyEnabled is false, so the APK can be decompiled (jadx/apktool) and all logic, strings and class names are readable.
+Proposed attack (not executed): Decompile the APK with jadx-gui and read the complete source, then repackage with apktool.
+Impact: Easier reverse engineering, logic tampering and repackaging.
+Remediation: Enable R8/ProGuard for the release build type and sign the release build.
+
+    buildTypes {
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+        }
+    }
+
+
+G-05  No screenshot / screen-recording or recent-apps protection  [Risk: Low]
+Affected component: Activities that show user data
+Description: Screens showing personal data can be captured by screenshots, screen recorders and the recent-apps thumbnail.
+Proposed attack (not executed): Take a screenshot / open the recent-apps list and verify sensitive data is visible.
+Impact: Information disclosure through shoulder-surfing or malware that records the screen.
+Remediation: Set FLAG_SECURE on screens showing sensitive data.
+
+    getWindow().setFlags(WindowManager.LayoutParams.FLAG_SECURE,
+                         WindowManager.LayoutParams.FLAG_SECURE);
+
+
+G-06  Missing root/emulator and tamper detection  [Risk: Info]
+Affected component: Whole application
+Description: The app does not check for a rooted device, debugger, emulator or modified (repackaged) APK.
+Proposed attack (not executed): Run the app on a rooted emulator with Frida attached; the app does not detect or block it.
+Impact: Runtime hooking (Frida/Xposed) and repackaging are easy to perform.
+Remediation: Use Play Integrity API, signature verification and debugger/root checks for sensitive apps.
+
+9. RISK RATING MATRIX
+---------------------
+  | Risk | Count | Meaning
+  | High | 0 | Fix immediately - direct compromise or crash
+  | Medium | 5 | Fix in next release
+  | Low / Info | 4 | Hardening / best practice
+
+
+10. REMEDIATION ROADMAP
+-----------------------
+  * Immediate: fix all High findings (input limits, remove plain-text secrets, real authentication).
+  * Short term: validate all input and Intent extras, set exported=false, disable backup.
+  * Long term: enable R8 obfuscation, add Play Integrity / tamper detection, adopt a secure SDLC with MobSF in CI.
+
+11. CONCLUSION
+--------------
+Although MovieDetails is a simple training application, the assessment shows that common weaknesses (missing validation, trusting Intent data, insecure defaults) are present even in small apps. Implementing the remediation steps above will bring the application in line with OWASP MASVS Level 1.
+
+
+==============================================================================
+Q2. Accept Movie details (Name, Release Year, Collection) and display them on the next activity (Use Intent)
+==============================================================================
+
+EXPECTED OUTPUT: Fill the three fields and tap SUBMIT; the next screen shows all movie details.
+
+PROJECT SETUP: New Project > Empty Views Activity > Language: Java > Package: com.example.slipapp > Min SDK 24
+Replace the default MainActivity.java, activity_main.xml and AndroidManifest.xml; add the other files shown.
+
+------------------------------------------------------------------------------
+FILE: app/src/main/java/com/example/slipapp/MainActivity.java
+------------------------------------------------------------------------------
+package com.example.slipapp;
+
+import android.content.Intent;
+import android.os.Bundle;
+import android.widget.Button;
+import android.widget.EditText;
+import androidx.appcompat.app.AppCompatActivity;
+
+public class MainActivity extends AppCompatActivity {
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        setContentView(R.layout.activity_main);
+
+        EditText etName = findViewById(R.id.etName);
+        EditText etYear = findViewById(R.id.etYear);
+        EditText etCollection = findViewById(R.id.etCollection);
+        Button btnSubmit = findViewById(R.id.btnSubmit);
+
+        btnSubmit.setOnClickListener(v -> {
+            String name = etName.getText().toString().trim();
+            String year = etYear.getText().toString().trim();
+            String collection = etCollection.getText().toString().trim();
+
+            if (name.isEmpty()) { etName.setError("Enter movie name"); return; }
+            if (!year.matches("(19|20)\\d{2}")) { etYear.setError("Enter a valid year (e.g. 2023)"); return; }
+            if (collection.isEmpty()) { etCollection.setError("Enter collection"); return; }
+
+            Intent intent = new Intent(MainActivity.this, MovieDetailsActivity.class);
+            intent.putExtra("name", name);
+            intent.putExtra("year", year);
+            intent.putExtra("collection", collection);
+            startActivity(intent);
+        });
+    }
+}
+
+
+------------------------------------------------------------------------------
+FILE: app/src/main/java/com/example/slipapp/MovieDetailsActivity.java
+------------------------------------------------------------------------------
+package com.example.slipapp;
+
+import android.content.Intent;
+import android.os.Bundle;
+import android.widget.TextView;
+import androidx.appcompat.app.AppCompatActivity;
+
+public class MovieDetailsActivity extends AppCompatActivity {
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        setContentView(R.layout.activity_movie_details);
+
+        Intent in = getIntent();
+        ((TextView) findViewById(R.id.tvName)).setText("Movie Name : " + in.getStringExtra("name"));
+        ((TextView) findViewById(R.id.tvYear)).setText("Release Year : " + in.getStringExtra("year"));
+        ((TextView) findViewById(R.id.tvCollection)).setText("Collection : " + in.getStringExtra("collection"));
+    }
+}
+
+
+------------------------------------------------------------------------------
+FILE: app/src/main/res/layout/activity_main.xml
+------------------------------------------------------------------------------
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:padding="24dp">
+
+    <TextView
+        android:id="@+id/tvTitle"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:text="Movie Details"
+        android:textSize="22sp"
+        android:textStyle="bold"
+        android:gravity="center" />
+    <EditText
+        android:id="@+id/etName"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:hint="Movie Name"
+        android:inputType="textPersonName|textCapWords" />
+    <EditText
+        android:id="@+id/etYear"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:hint="Release Year"
+        android:inputType="number"
+        android:maxLength="4" />
+    <EditText
+        android:id="@+id/etCollection"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:hint="Collection (e.g. 500 Crore)"
+        android:inputType="text" />
+    <Button
+        android:id="@+id/btnSubmit"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:text="SUBMIT" />
+
+</LinearLayout>
+
+------------------------------------------------------------------------------
+FILE: app/src/main/res/layout/activity_movie_details.xml
+------------------------------------------------------------------------------
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:padding="24dp">
+
+    <TextView
+        android:id="@+id/tvHead"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:text="Movie Information"
+        android:textSize="22sp"
+        android:textStyle="bold"
+        android:gravity="center" />
+    <TextView
+        android:id="@+id/tvName"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:text=""
+        android:textSize="18sp" />
+    <TextView
+        android:id="@+id/tvYear"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:text=""
+        android:textSize="18sp" />
+    <TextView
+        android:id="@+id/tvCollection"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:text=""
+        android:textSize="18sp" />
+
+</LinearLayout>
+
+------------------------------------------------------------------------------
+FILE: app/src/main/AndroidManifest.xml
+------------------------------------------------------------------------------
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application
+        android:allowBackup="false"
+        android:label="Movie Details"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.AppCompat.Light.DarkActionBar">
+
+        <activity android:name=".MainActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <activity android:name=".MovieDetailsActivity" android:exported="false" />
+
+    </application>
+
+</manifest>
+

@@ -1,0 +1,407 @@
+==============================================================================
+SLIP NO 4
+Lab Course on Mobile Applications & Services (2416MJCP104) - F.Y. M.Sc. Cyber Security
+Rishabh Manoj Patil | Roll No. FP1118
+==============================================================================
+
+==============================================================================
+Q1. Detailed Penetration Testing Report for the Mobile Application (without actual implementation)
+==============================================================================
+
+
+1. DOCUMENT CONTROL
+-------------------
+  | Field | Value
+  | Report title | Mobile Application Penetration Testing Report - LoginDisplay
+  | Tester | Rishabh Manoj Patil (M.Sc. Cyber Security, Roll No. FP1118)
+  | Test type | Grey-box, paper-based assessment (no actual exploitation performed)
+  | Platform | Android (Java)
+  | Standards | OWASP MASVS / MASTG, OWASP Mobile Top 10 (2024)
+
+
+2. EXECUTIVE SUMMARY
+--------------------
+This report documents a planned penetration test of the login / credentials display app. The test was carried out as a design/code analysis - the attacks are described and their expected results are documented, but no live exploitation was performed. 11 potential vulnerabilities were identified: 2 High, 4 Medium and 5 Low/Informational.
+
+3. SCOPE AND APPLICATION DESCRIPTION
+------------------------------------
+Scope: the application of Q.2 (Login screen with Toast and login-details screen).
+A login screen with Email and Password fields. On LOGIN a Toast is shown and the next activity displays the entered email id and password.
+  | Item | Details
+  | In scope | APK, AndroidManifest.xml, activities, layouts, Intent communication, local data handling
+  | Out of scope | Backend servers, third-party libraries, social engineering
+  | Data flow | EditText (email, password) -> validation -> Intent extras -> DetailsActivity -> TextView
+  | Sensitive data | Email id and password typed by the user (sensitive credentials).
+
+
+4. METHODOLOGY
+--------------
+  * Information gathering: identify package name, permissions, components and SDK versions (aapt, apkanalyzer).
+  * Static analysis: decompile with jadx / apktool, review the manifest and run MobSF to detect insecure configuration and hard-coded secrets.
+  * Dynamic analysis: run on an emulator with adb, Frida and objection; observe logs (logcat), storage and runtime behaviour.
+  * Platform interaction: test exported components with drozer and adb 'am start' using crafted Intent extras.
+  * Network testing: proxy traffic through Burp Suite (not applicable if the app is offline).
+  * Reporting: rate each issue by likelihood x impact (OWASP risk rating) and recommend remediation.
+
+5. TOOLS PLANNED
+----------------
+  | Tool | Purpose
+  | MobSF | Automated static / dynamic analysis
+  | jadx / apktool | Decompile APK, read smali and resources
+  | adb / logcat | Install, launch components, read logs, pull app data
+  | drozer | Enumerate and attack exported components
+  | Frida / objection | Runtime hooking, bypass checks
+  | Burp Suite | Intercept network traffic
+  | Android Studio Profiler | Memory / CPU behaviour
+
+
+6. TEST PLAN (EXPECTED OBSERVATIONS)
+------------------------------------
+  | TC | Test case | Method | Expected result
+  | T1 | Manifest review | jadx / MobSF | allowBackup, debuggable flag and exported components flagged
+  | T2 | Invalid / extreme input | Manual + adb input text | Crash or error on empty, long or malformed input
+  | T3 | Intent tampering | adb shell am start -n <pkg>/.SecondActivity --es key value | Activity opens with attacker-controlled data if exported
+  | T4 | Local data & logs | adb logcat, adb backup | Sensitive values visible in logs / backup
+  | T5 | Reverse engineering | jadx, apktool | Readable code, no obfuscation
+  | T6 | Runtime manipulation | Frida hook on handler methods | Validation and checks can be bypassed
+  | T7 | Screen exposure | Screenshot / recent apps | Sensitive screen captured (no FLAG_SECURE)
+
+
+7. FINDINGS SUMMARY
+-------------------
+  | ID | Vulnerability | Risk | OWASP Mobile Top 10 mapping
+  | L-01 | Password transferred and displayed in plain text | High | M3: Insecure Authentication/Authorization
+  | L-02 | Authentication is performed only on the client / no server-side check | High | M3: Insecure Authentication/Authorization
+  | L-03 | No brute-force protection / account lockout | Medium | M3: Insecure Authentication/Authorization
+  | G-01 | Application backup enabled (android:allowBackup="true") | Medium | M9: Insecure Data Storage
+  | G-03 | Secondary activities not explicitly protected (exported flag) | Medium | M8: Security Misconfiguration
+  | G-04 | Intent extras trusted without validation | Medium | M4: Insufficient Input/Output Validation
+  | L-04 | Weak input handling: password stored in String, autofill & keyboard cache | Low | M3: Insecure Authentication/Authorization
+  | L-05 | Sensitive data written to Toast / log | Low | M9: Insecure Data Storage
+  | G-02 | No code obfuscation / shrinking in release build | Low | M7: Insufficient Binary Protections
+  | G-05 | No screenshot / screen-recording or recent-apps protection | Low | M9: Insecure Data Storage
+  | G-06 | Missing root/emulator and tamper detection | Info | M7: Insufficient Binary Protections
+
+
+8. DETAILED FINDINGS
+--------------------
+
+L-01  Password transferred and displayed in plain text  [Risk: High]
+Affected component: MainActivity -> DetailsActivity (Intent extra, TextView)
+Description: The password is placed in an Intent extra and then printed on screen. Intent data can be read from memory, logs, ActivityManager dumps and, if the activity is exported, by other apps.
+Proposed attack (not executed): Capture the screen / read 'adb logcat' and the Intent extras with Frida to recover the password.
+Impact: Credential disclosure; shoulder surfing; account takeover.
+Remediation: Never pass or display passwords. Pass only a non-sensitive identifier or a session token, or authenticate through a secure backend.
+
+    intent.putExtra("email", email);   // no password
+    // show masked text if absolutely required: "********"
+
+
+L-02  Authentication is performed only on the client / no server-side check  [Risk: High]
+Affected component: MainActivity login button
+Description: The app only validates the format of the input; any email and password are accepted (or credentials would be hard-coded in the APK).
+Proposed attack (not executed): Enter arbitrary values; observe that login succeeds. Decompile the APK to look for hard-coded credentials.
+Impact: Authentication bypass; hard-coded secrets are easily recovered by decompiling the APK.
+Remediation: Authenticate against a backend (e.g., Firebase Authentication) and never hard-code credentials.
+
+    FirebaseAuth.getInstance()
+        .signInWithEmailAndPassword(email, password)
+        .addOnCompleteListener(task -> { /* handle result */ });
+
+
+L-03  No brute-force protection / account lockout  [Risk: Medium]
+Affected component: Login logic
+Description: Unlimited login attempts are possible with no delay or lockout.
+Proposed attack (not executed): Script repeated login attempts (adb input or Frida) to confirm there is no lockout.
+Impact: Automated password guessing.
+Remediation: Rate-limit attempts, add exponential back-off and lock the account server-side.
+
+G-01  Application backup enabled (android:allowBackup="true")  [Risk: Medium]
+Affected component: AndroidManifest.xml
+Description: The default project template leaves allowBackup enabled, so app data can be extracted with 'adb backup' or cloud backup.
+Proposed attack (not executed): Run 'adb backup -f data.ab ' and extract the archive to read application data.
+Impact: Anyone with physical/USB access can copy app data (inputs, preferences, databases) without root.
+Remediation: Disable backup, or exclude sensitive files with data-extraction rules.
+
+    <application
+        android:allowBackup="false"
+        android:fullBackupContent="false" ... >
+
+
+G-03  Secondary activities not explicitly protected (exported flag)  [Risk: Medium]
+Affected component: AndroidManifest.xml
+Description: Activities that have no intent-filter must be android:exported="false". If exported (or declared with an intent-filter) any installed app can start them with crafted extras.
+Proposed attack (not executed): Run 'adb shell am start -n com.example.slipapp/.SecondActivity' (or drozer 'run app.activity.start') to open the internal screen directly.
+Impact: A malicious app can open internal screens directly, bypassing earlier validation steps.
+Remediation: Set android:exported="false" for every internal activity; keep true only for the launcher.
+
+    <activity android:name=".SecondActivity" android:exported="false" />
+
+
+G-04  Intent extras trusted without validation  [Risk: Medium]
+Affected component: Receiving Activity (getIntent().getXxxExtra)
+Description: The second activity reads extras and uses them directly. Missing/tampered/null values are not checked.
+Proposed attack (not executed): Launch the activity with adb using crafted extras (e.g. --es key '' or an extremely long value) and observe crashes or injected content.
+Impact: Crashes (NullPointerException), logic errors or injected content if the activity is ever exported or launched through adb.
+Remediation: Validate type, range and null-ness of every extra and finish() on invalid data.
+
+    String v = getIntent().getStringExtra("key");
+    if (v == null || v.length() > 100) { finish(); return; }
+
+
+L-04  Weak input handling: password stored in String, autofill & keyboard cache  [Risk: Low]
+Affected component: EditText (etPassword)
+Description: Missing android:inputType="textPassword" shows the password in clear text; Strings stay in memory; keyboards may cache typed text and autofill may save it.
+Proposed attack (not executed): Capture the screen / read 'adb logcat' and the Intent extras with Frida to recover the password.
+Impact: Credential leakage via keyboard cache, screenshots or memory dumps.
+Remediation: Use textPassword, disable suggestions/autofill and clear fields after use.
+
+    <EditText android:inputType="textPassword"
+        android:importantForAutofill="no" />
+
+
+L-05  Sensitive data written to Toast / log  [Risk: Low]
+Affected component: Toast.makeText(), Log.d()
+Description: Success/failure messages that include the email or password can be seen by bystanders and in logcat.
+Proposed attack (not executed): Inspect the behaviour using static review and dynamic observation (logcat, adb).
+Impact: Information disclosure.
+Remediation: Show generic messages only and remove Log statements in release builds.
+
+G-02  No code obfuscation / shrinking in release build  [Risk: Low]
+Affected component: app/build.gradle(.kts)
+Description: minifyEnabled is false, so the APK can be decompiled (jadx/apktool) and all logic, strings and class names are readable.
+Proposed attack (not executed): Decompile the APK with jadx-gui and read the complete source, then repackage with apktool.
+Impact: Easier reverse engineering, logic tampering and repackaging.
+Remediation: Enable R8/ProGuard for the release build type and sign the release build.
+
+    buildTypes {
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+        }
+    }
+
+
+G-05  No screenshot / screen-recording or recent-apps protection  [Risk: Low]
+Affected component: Activities that show user data
+Description: Screens showing personal data can be captured by screenshots, screen recorders and the recent-apps thumbnail.
+Proposed attack (not executed): Take a screenshot / open the recent-apps list and verify sensitive data is visible.
+Impact: Information disclosure through shoulder-surfing or malware that records the screen.
+Remediation: Set FLAG_SECURE on screens showing sensitive data.
+
+    getWindow().setFlags(WindowManager.LayoutParams.FLAG_SECURE,
+                         WindowManager.LayoutParams.FLAG_SECURE);
+
+
+G-06  Missing root/emulator and tamper detection  [Risk: Info]
+Affected component: Whole application
+Description: The app does not check for a rooted device, debugger, emulator or modified (repackaged) APK.
+Proposed attack (not executed): Run the app on a rooted emulator with Frida attached; the app does not detect or block it.
+Impact: Runtime hooking (Frida/Xposed) and repackaging are easy to perform.
+Remediation: Use Play Integrity API, signature verification and debugger/root checks for sensitive apps.
+
+9. RISK RATING MATRIX
+---------------------
+  | Risk | Count | Meaning
+  | High | 2 | Fix immediately - direct compromise or crash
+  | Medium | 4 | Fix in next release
+  | Low / Info | 5 | Hardening / best practice
+
+
+10. REMEDIATION ROADMAP
+-----------------------
+  * Immediate: fix all High findings (input limits, remove plain-text secrets, real authentication).
+  * Short term: validate all input and Intent extras, set exported=false, disable backup.
+  * Long term: enable R8 obfuscation, add Play Integrity / tamper detection, adopt a secure SDLC with MobSF in CI.
+
+11. CONCLUSION
+--------------
+Although LoginDisplay is a simple training application, the assessment shows that common weaknesses (missing validation, trusting Intent data, insecure defaults) are present even in small apps. Implementing the remediation steps above will bring the application in line with OWASP MASVS Level 1.
+
+
+==============================================================================
+Q2. Login screen: on LOGIN show success message (Toast) and display email id and password on the next activity
+==============================================================================
+
+EXPECTED OUTPUT: Enter a valid email and password (6+ chars) and tap LOGIN: a Toast 'Login Successful' appears and the next screen lists the email and password.
+
+PROJECT SETUP: New Project > Empty Views Activity > Language: Java > Package: com.example.slipapp > Min SDK 24
+Replace the default MainActivity.java, activity_main.xml and AndroidManifest.xml; add the other files shown.
+
+------------------------------------------------------------------------------
+FILE: app/src/main/java/com/example/slipapp/MainActivity.java
+------------------------------------------------------------------------------
+package com.example.slipapp;
+
+import android.content.Intent;
+import android.os.Bundle;
+import android.util.Patterns;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.Toast;
+import androidx.appcompat.app.AppCompatActivity;
+
+public class MainActivity extends AppCompatActivity {
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        setContentView(R.layout.activity_main);
+
+        EditText etEmail = findViewById(R.id.etEmail);
+        EditText etPassword = findViewById(R.id.etPassword);
+        Button btnLogin = findViewById(R.id.btnLogin);
+
+        btnLogin.setOnClickListener(v -> {
+            String email = etEmail.getText().toString().trim();
+            String password = etPassword.getText().toString();
+
+            if (!Patterns.EMAIL_ADDRESS.matcher(email).matches()) {
+                etEmail.setError("Enter a valid email id");
+                return;
+            }
+            if (password.length() < 6) {
+                etPassword.setError("Password must be at least 6 characters");
+                return;
+            }
+
+            Toast.makeText(MainActivity.this, "Login Successful", Toast.LENGTH_SHORT).show();
+
+            Intent intent = new Intent(MainActivity.this, DetailsActivity.class);
+            intent.putExtra("email", email);
+            intent.putExtra("password", password);
+            startActivity(intent);
+        });
+    }
+}
+
+
+------------------------------------------------------------------------------
+FILE: app/src/main/java/com/example/slipapp/DetailsActivity.java
+------------------------------------------------------------------------------
+package com.example.slipapp;
+
+import android.os.Bundle;
+import android.widget.TextView;
+import android.widget.Toast;
+import androidx.appcompat.app.AppCompatActivity;
+
+public class DetailsActivity extends AppCompatActivity {
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        setContentView(R.layout.activity_details);
+
+        String email = getIntent().getStringExtra("email");
+        String password = getIntent().getStringExtra("password");
+
+        ((TextView) findViewById(R.id.tvEmail)).setText("Email ID : " + email);
+        ((TextView) findViewById(R.id.tvPassword)).setText("Password : " + password);
+
+        Toast.makeText(this, "Welcome! Login details shown below", Toast.LENGTH_SHORT).show();
+    }
+}
+
+
+------------------------------------------------------------------------------
+FILE: app/src/main/res/layout/activity_main.xml
+------------------------------------------------------------------------------
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:padding="24dp">
+
+    <TextView
+        android:id="@+id/tvTitle"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:text="Login"
+        android:textSize="24sp"
+        android:textStyle="bold"
+        android:gravity="center" />
+    <EditText
+        android:id="@+id/etEmail"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:hint="Email ID"
+        android:inputType="textEmailAddress" />
+    <EditText
+        android:id="@+id/etPassword"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:hint="Password"
+        android:inputType="textPassword" />
+    <Button
+        android:id="@+id/btnLogin"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:text="LOGIN" />
+
+</LinearLayout>
+
+------------------------------------------------------------------------------
+FILE: app/src/main/res/layout/activity_details.xml
+------------------------------------------------------------------------------
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:padding="24dp">
+
+    <TextView
+        android:id="@+id/tvHead"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:text="Login Details"
+        android:textSize="22sp"
+        android:textStyle="bold"
+        android:gravity="center" />
+    <TextView
+        android:id="@+id/tvEmail"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:text=""
+        android:textSize="18sp" />
+    <TextView
+        android:id="@+id/tvPassword"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:text=""
+        android:textSize="18sp" />
+
+</LinearLayout>
+
+------------------------------------------------------------------------------
+FILE: app/src/main/AndroidManifest.xml
+------------------------------------------------------------------------------
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application
+        android:allowBackup="false"
+        android:label="Login Details App"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.AppCompat.Light.DarkActionBar">
+
+        <activity android:name=".MainActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <activity android:name=".DetailsActivity" android:exported="false" />
+
+    </application>
+
+</manifest>
+

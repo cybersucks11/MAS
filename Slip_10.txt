@@ -1,0 +1,359 @@
+==============================================================================
+SLIP NO 10
+Lab Course on Mobile Applications & Services (2416MJCP104) - F.Y. M.Sc. Cyber Security
+Rishabh Manoj Patil | Roll No. FP1118
+==============================================================================
+
+==============================================================================
+Q1. Firebase Cloud Storage: Image Upload and Image Download/Display
+==============================================================================
+
+EXPECTED OUTPUT: CHOOSE IMAGE -> UPLOAD IMAGE (appears in Storage -> images/) -> clear the screen/restart -> DOWNLOAD & DISPLAY shows the most recently uploaded image.
+
+PROJECT SETUP: New Project > Empty Views Activity > Language: Java > Package: com.example.slipapp > Min SDK 24
+Replace the default MainActivity.java, activity_main.xml and AndroidManifest.xml; add the other files shown.
+
+FIREBASE SETUP:
+  - Create a project at https://console.firebase.google.com and add an Android app with package name com.example.slipapp.
+  - Download google-services.json and paste it into the app/ folder (Project view).
+  - Project-level build.gradle.kts -> plugins { id("com.google.gms.google-services") version "4.4.2" apply false }
+  - App-level build.gradle.kts -> plugins { id("com.google.gms.google-services") }
+  - Add the dependencies listed below, then click Sync Now. Make sure the emulator/phone has internet access.
+  - Firebase console -> Build -> Storage -> Get started. Open the Rules tab and, for the practical only, use:  allow read, write: if true;   (in a real app require request.auth != null).
+  - Storage requires the Blaze plan in some regions/new projects; if 'Get started' asks for billing, use the Firebase Emulator or ask your lab teacher for the shared project.
+
+--- app/build.gradle.kts (add inside dependencies) ---
+dependencies {
+    implementation(platform("com.google.firebase:firebase-bom:33.1.2"))
+    implementation("com.google.firebase:firebase-storage")
+}
+
+------------------------------------------------------------------------------
+FILE: app/src/main/java/com/example/slipapp/MainActivity.java
+------------------------------------------------------------------------------
+package com.example.slipapp;
+
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.net.Uri;
+import android.os.Bundle;
+import android.view.View;
+import android.widget.ImageView;
+import android.widget.ProgressBar;
+import android.widget.Toast;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.appcompat.app.AppCompatActivity;
+import com.google.firebase.storage.FirebaseStorage;
+import com.google.firebase.storage.StorageMetadata;
+import com.google.firebase.storage.StorageReference;
+import java.util.List;
+
+public class MainActivity extends AppCompatActivity {
+    private ImageView imageView;
+    private ProgressBar progressBar;
+    private Uri selectedUri;
+    private StorageReference imagesRef;
+
+    private final ActivityResultLauncher<String> pickImage =
+            registerForActivityResult(new ActivityResultContracts.GetContent(), uri -> {
+                if (uri != null) {
+                    selectedUri = uri;
+                    imageView.setImageURI(uri);
+                }
+            });
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        setContentView(R.layout.activity_main);
+
+        imageView = findViewById(R.id.imageView);
+        progressBar = findViewById(R.id.progressBar);
+        imagesRef = FirebaseStorage.getInstance().getReference("images");
+
+        findViewById(R.id.btnChoose).setOnClickListener(v -> pickImage.launch("image/*"));
+        findViewById(R.id.btnUpload).setOnClickListener(v -> uploadImage());
+        findViewById(R.id.btnDownload).setOnClickListener(v -> downloadLatestImage());
+    }
+
+    // ---------- IMAGE UPLOAD ----------
+    private void uploadImage() {
+        if (selectedUri == null) {
+            Toast.makeText(this, "Choose an image first", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        String type = getContentResolver().getType(selectedUri);
+        if (type == null || !(type.equals("image/jpeg") || type.equals("image/png"))) {
+            Toast.makeText(this, "Only JPG and PNG images are allowed", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        String ext = type.equals("image/png") ? ".png" : ".jpg";
+        StorageReference ref = imagesRef.child(System.currentTimeMillis() + ext);
+        StorageMetadata meta = new StorageMetadata.Builder().setContentType(type).build();
+
+        progressBar.setVisibility(View.VISIBLE);
+        ref.putFile(selectedUri, meta)
+                .addOnSuccessListener(t -> {
+                    progressBar.setVisibility(View.GONE);
+                    Toast.makeText(this, "Image uploaded successfully", Toast.LENGTH_SHORT).show();
+                })
+                .addOnFailureListener(e -> {
+                    progressBar.setVisibility(View.GONE);
+                    Toast.makeText(this, "Upload failed: " + e.getMessage(), Toast.LENGTH_LONG).show();
+                });
+    }
+
+    // ---------- IMAGE DOWNLOAD & DISPLAY ----------
+    private void downloadLatestImage() {
+        progressBar.setVisibility(View.VISIBLE);
+        imagesRef.listAll().addOnSuccessListener(result -> {
+            List<StorageReference> items = result.getItems();
+            if (items.isEmpty()) {
+                progressBar.setVisibility(View.GONE);
+                Toast.makeText(this, "No images found in storage", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            StorageReference latest = items.get(items.size() - 1);   // names are timestamps
+            final long FIVE_MB = 5 * 1024 * 1024;
+            latest.getBytes(FIVE_MB).addOnSuccessListener(bytes -> {
+                Bitmap bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+                imageView.setImageBitmap(bmp);
+                progressBar.setVisibility(View.GONE);
+                Toast.makeText(this, "Downloaded: " + latest.getName(), Toast.LENGTH_SHORT).show();
+            }).addOnFailureListener(e -> {
+                progressBar.setVisibility(View.GONE);
+                Toast.makeText(this, "Download failed: " + e.getMessage(), Toast.LENGTH_LONG).show();
+            });
+        }).addOnFailureListener(e -> {
+            progressBar.setVisibility(View.GONE);
+            Toast.makeText(this, "Error: " + e.getMessage(), Toast.LENGTH_LONG).show();
+        });
+    }
+}
+
+
+------------------------------------------------------------------------------
+FILE: app/src/main/res/layout/activity_main.xml
+------------------------------------------------------------------------------
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+<LinearLayout android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:padding="24dp">
+
+    <TextView
+        android:id="@+id/tvTitle"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:text="Firebase Image Storage"
+        android:textSize="22sp"
+        android:textStyle="bold"
+        android:gravity="center" />
+    <Button
+        android:id="@+id/btnChoose"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:text="CHOOSE IMAGE" />
+    <Button
+        android:id="@+id/btnUpload"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:text="UPLOAD IMAGE" />
+    <Button
+        android:id="@+id/btnDownload"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:text="DOWNLOAD &amp; DISPLAY LATEST IMAGE" />
+    <ProgressBar
+        android:id="@+id/progressBar"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:visibility="gone" />
+    <ImageView
+        android:id="@+id/imageView"
+        android:layout_width="match_parent"
+        android:layout_height="300dp"
+        android:layout_marginTop="12dp"
+        android:scaleType="fitCenter"
+        android:contentDescription="Selected or downloaded image" />
+
+</LinearLayout>
+
+</ScrollView>
+
+------------------------------------------------------------------------------
+FILE: app/src/main/AndroidManifest.xml
+------------------------------------------------------------------------------
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <application
+        android:allowBackup="false"
+        android:label="Firebase Storage"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.AppCompat.Light.DarkActionBar">
+
+        <activity android:name=".MainActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+    </application>
+
+</manifest>
+
+
+
+==============================================================================
+Q2. Send "Hello" message from one activity to another using Button and Intent
+==============================================================================
+
+EXPECTED OUTPUT: Tap SEND HELLO on the first screen; the second screen shows the text 'Hello'.
+
+PROJECT SETUP: New Project > Empty Views Activity > Language: Java > Package: com.example.slipapp > Min SDK 24
+Replace the default MainActivity.java, activity_main.xml and AndroidManifest.xml; add the other files shown.
+
+------------------------------------------------------------------------------
+FILE: app/src/main/java/com/example/slipapp/MainActivity.java
+------------------------------------------------------------------------------
+package com.example.slipapp;
+
+import android.content.Intent;
+import android.os.Bundle;
+import android.widget.Button;
+import androidx.appcompat.app.AppCompatActivity;
+
+public class MainActivity extends AppCompatActivity {
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        setContentView(R.layout.activity_main);
+
+        Button btnSend = findViewById(R.id.btnSend);
+        btnSend.setOnClickListener(v -> {
+            Intent intent = new Intent(MainActivity.this, SecondActivity.class);
+            intent.putExtra("message", "Hello");
+            startActivity(intent);
+        });
+    }
+}
+
+
+------------------------------------------------------------------------------
+FILE: app/src/main/java/com/example/slipapp/SecondActivity.java
+------------------------------------------------------------------------------
+package com.example.slipapp;
+
+import android.os.Bundle;
+import android.widget.TextView;
+import androidx.appcompat.app.AppCompatActivity;
+
+public class SecondActivity extends AppCompatActivity {
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        setContentView(R.layout.activity_second);
+
+        TextView tvMessage = findViewById(R.id.tvMessage);
+        String msg = getIntent().getStringExtra("message");
+        tvMessage.setText(msg != null ? msg : "No message received");
+    }
+}
+
+
+------------------------------------------------------------------------------
+FILE: app/src/main/res/layout/activity_main.xml
+------------------------------------------------------------------------------
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:padding="24dp">
+
+    <TextView
+        android:id="@+id/tvTitle"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:text="First Activity"
+        android:textSize="22sp"
+        android:textStyle="bold"
+        android:gravity="center" />
+    <Button
+        android:id="@+id/btnSend"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:text="SEND HELLO" />
+
+</LinearLayout>
+
+------------------------------------------------------------------------------
+FILE: app/src/main/res/layout/activity_second.xml
+------------------------------------------------------------------------------
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:padding="24dp">
+
+    <TextView
+        android:id="@+id/tvTitle"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:text="Second Activity"
+        android:textSize="22sp"
+        android:textStyle="bold"
+        android:gravity="center" />
+    <TextView
+        android:id="@+id/tvMessage"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:text=""
+        android:textSize="30sp"
+        android:textStyle="bold"
+        android:gravity="center" />
+
+</LinearLayout>
+
+------------------------------------------------------------------------------
+FILE: app/src/main/AndroidManifest.xml
+------------------------------------------------------------------------------
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application
+        android:allowBackup="false"
+        android:label="Hello Intent"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.AppCompat.Light.DarkActionBar">
+
+        <activity android:name=".MainActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <activity android:name=".SecondActivity" android:exported="false" />
+
+    </application>
+
+</manifest>
+

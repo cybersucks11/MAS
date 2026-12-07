@@ -1,0 +1,418 @@
+==============================================================================
+SLIP NO 1
+Lab Course on Mobile Applications & Services (2416MJCP104) - F.Y. M.Sc. Cyber Security
+Rishabh Manoj Patil | Roll No. FP1118
+==============================================================================
+
+==============================================================================
+Q1. Firebase Authentication login, store user's login details and navigate to Home Screen using Intent
+==============================================================================
+
+EXPECTED OUTPUT: Register/Login -> Home Screen shows email, UID and last login time. In Firebase console -> Realtime Database you will see users/<uid> {email, lastLogin}. The password is deliberately NOT stored in the database (Firebase Auth stores credentials securely).
+
+PROJECT SETUP: New Project > Empty Views Activity > Language: Java > Package: com.example.slipapp > Min SDK 24
+Replace the default MainActivity.java, activity_main.xml and AndroidManifest.xml; add the other files shown.
+
+FIREBASE SETUP:
+  - Create a project at https://console.firebase.google.com and add an Android app with package name com.example.slipapp.
+  - Download google-services.json and paste it into the app/ folder (Project view).
+  - Project-level build.gradle.kts -> plugins { id("com.google.gms.google-services") version "4.4.2" apply false }
+  - App-level build.gradle.kts -> plugins { id("com.google.gms.google-services") }
+  - Add the dependencies listed below, then click Sync Now. Make sure the emulator/phone has internet access.
+  - Firebase console -> Authentication -> Sign-in method -> enable Email/Password.
+  - Firebase console -> Build -> Realtime Database -> Create database -> start in test mode (for the practical only).
+  - If your database is not in the US region, pass its URL: FirebaseDatabase.getInstance("https://<your-db>.firebasedatabase.app").
+
+--- app/build.gradle.kts (add inside dependencies) ---
+dependencies {
+    implementation(platform("com.google.firebase:firebase-bom:33.1.2"))
+    implementation("com.google.firebase:firebase-auth")
+    implementation("com.google.firebase:firebase-database")
+}
+
+------------------------------------------------------------------------------
+FILE: app/src/main/java/com/example/slipapp/LoginActivity.java
+------------------------------------------------------------------------------
+package com.example.slipapp;
+
+import android.content.Intent;
+import android.os.Bundle;
+import android.util.Patterns;
+import android.widget.EditText;
+import android.widget.Toast;
+import androidx.appcompat.app.AppCompatActivity;
+import com.google.firebase.auth.FirebaseAuth;
+import com.google.firebase.auth.FirebaseUser;
+import com.google.firebase.database.FirebaseDatabase;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.HashMap;
+import java.util.Locale;
+import java.util.Map;
+
+public class LoginActivity extends AppCompatActivity {
+    private EditText etEmail, etPassword;
+    private FirebaseAuth mAuth;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        setContentView(R.layout.activity_login);
+
+        mAuth = FirebaseAuth.getInstance();
+        etEmail = findViewById(R.id.etEmail);
+        etPassword = findViewById(R.id.etPassword);
+
+        findViewById(R.id.btnLogin).setOnClickListener(v -> {
+            if (validate()) {
+                mAuth.signInWithEmailAndPassword(email(), etPassword.getText().toString())
+                        .addOnCompleteListener(task -> {
+                            if (task.isSuccessful()) onAuthSuccess(task.getResult().getUser());
+                            else Toast.makeText(this, "Login failed: " + task.getException().getMessage(), Toast.LENGTH_LONG).show();
+                        });
+            }
+        });
+
+        findViewById(R.id.btnRegister).setOnClickListener(v -> {
+            if (validate()) {
+                mAuth.createUserWithEmailAndPassword(email(), etPassword.getText().toString())
+                        .addOnCompleteListener(task -> {
+                            if (task.isSuccessful()) onAuthSuccess(task.getResult().getUser());
+                            else Toast.makeText(this, "Registration failed: " + task.getException().getMessage(), Toast.LENGTH_LONG).show();
+                        });
+            }
+        });
+    }
+
+    private String email() {
+        return etEmail.getText().toString().trim();
+    }
+
+    private boolean validate() {
+        if (!Patterns.EMAIL_ADDRESS.matcher(email()).matches()) {
+            etEmail.setError("Enter a valid email");
+            return false;
+        }
+        if (etPassword.getText().toString().length() < 6) {
+            etPassword.setError("Minimum 6 characters");
+            return false;
+        }
+        return true;
+    }
+
+    /** Store login details (NOT the password) in Realtime Database, then open Home using Intent. */
+    private void onAuthSuccess(FirebaseUser user) {
+        String time = new SimpleDateFormat("dd-MM-yyyy HH:mm:ss", Locale.getDefault()).format(new Date());
+
+        Map<String, Object> data = new HashMap<>();
+        data.put("uid", user.getUid());
+        data.put("email", user.getEmail());
+        data.put("lastLogin", time);
+
+        FirebaseDatabase.getInstance().getReference("users").child(user.getUid())
+                .updateChildren(data)
+                .addOnCompleteListener(t -> {
+                    Toast.makeText(this, "Login successful", Toast.LENGTH_SHORT).show();
+                    Intent intent = new Intent(LoginActivity.this, HomeActivity.class);
+                    startActivity(intent);
+                    finish();
+                });
+    }
+}
+
+
+------------------------------------------------------------------------------
+FILE: app/src/main/java/com/example/slipapp/HomeActivity.java
+------------------------------------------------------------------------------
+package com.example.slipapp;
+
+import android.content.Intent;
+import android.os.Bundle;
+import android.widget.TextView;
+import androidx.appcompat.app.AppCompatActivity;
+import com.google.firebase.auth.FirebaseAuth;
+import com.google.firebase.auth.FirebaseUser;
+import com.google.firebase.database.FirebaseDatabase;
+
+public class HomeActivity extends AppCompatActivity {
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        setContentView(R.layout.activity_home);
+
+        TextView tvInfo = findViewById(R.id.tvInfo);
+        FirebaseUser user = FirebaseAuth.getInstance().getCurrentUser();
+        if (user == null) { finish(); return; }
+
+        tvInfo.setText("Email : " + user.getEmail() + "\nUID : " + user.getUid());
+
+        // Read the stored login details back from the database
+        FirebaseDatabase.getInstance().getReference("users").child(user.getUid()).child("lastLogin")
+                .get().addOnSuccessListener(snapshot ->
+                        tvInfo.append("\nLast login : " + snapshot.getValue()));
+
+        findViewById(R.id.btnLogout).setOnClickListener(v -> {
+            FirebaseAuth.getInstance().signOut();
+            Intent i = new Intent(this, LoginActivity.class);
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+            startActivity(i);
+        });
+    }
+}
+
+
+------------------------------------------------------------------------------
+FILE: app/src/main/res/layout/activity_login.xml
+------------------------------------------------------------------------------
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+<LinearLayout android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:padding="24dp">
+
+    <TextView
+        android:id="@+id/tvTitle"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:text="Firebase Login"
+        android:textSize="26sp"
+        android:textStyle="bold"
+        android:gravity="center" />
+    <EditText
+        android:id="@+id/etEmail"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:hint="Email"
+        android:inputType="textEmailAddress" />
+    <EditText
+        android:id="@+id/etPassword"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:hint="Password"
+        android:inputType="textPassword" />
+    <Button
+        android:id="@+id/btnLogin"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:text="LOGIN" />
+    <Button
+        android:id="@+id/btnRegister"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:text="REGISTER (new user)" />
+
+</LinearLayout>
+
+</ScrollView>
+
+------------------------------------------------------------------------------
+FILE: app/src/main/res/layout/activity_home.xml
+------------------------------------------------------------------------------
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:padding="24dp">
+
+    <TextView
+        android:id="@+id/tvHead"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:text="Home Screen"
+        android:textSize="24sp"
+        android:textStyle="bold"
+        android:gravity="center" />
+    <TextView
+        android:id="@+id/tvInfo"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:text=""
+        android:textSize="18sp" />
+    <Button
+        android:id="@+id/btnLogout"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:text="LOGOUT" />
+
+</LinearLayout>
+
+------------------------------------------------------------------------------
+FILE: app/src/main/AndroidManifest.xml
+------------------------------------------------------------------------------
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <application
+        android:allowBackup="false"
+        android:label="Firebase Login Store"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.AppCompat.Light.DarkActionBar">
+
+        <activity android:name=".LoginActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <activity android:name=".HomeActivity" android:exported="false" />
+
+    </application>
+
+</manifest>
+
+
+
+==============================================================================
+Q2. Send "Hello" message from one activity to another using Button and Intent
+==============================================================================
+
+EXPECTED OUTPUT: Tap SEND HELLO on the first screen; the second screen shows the text 'Hello'.
+
+PROJECT SETUP: New Project > Empty Views Activity > Language: Java > Package: com.example.slipapp > Min SDK 24
+Replace the default MainActivity.java, activity_main.xml and AndroidManifest.xml; add the other files shown.
+
+------------------------------------------------------------------------------
+FILE: app/src/main/java/com/example/slipapp/MainActivity.java
+------------------------------------------------------------------------------
+package com.example.slipapp;
+
+import android.content.Intent;
+import android.os.Bundle;
+import android.widget.Button;
+import androidx.appcompat.app.AppCompatActivity;
+
+public class MainActivity extends AppCompatActivity {
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        setContentView(R.layout.activity_main);
+
+        Button btnSend = findViewById(R.id.btnSend);
+        btnSend.setOnClickListener(v -> {
+            Intent intent = new Intent(MainActivity.this, SecondActivity.class);
+            intent.putExtra("message", "Hello");
+            startActivity(intent);
+        });
+    }
+}
+
+
+------------------------------------------------------------------------------
+FILE: app/src/main/java/com/example/slipapp/SecondActivity.java
+------------------------------------------------------------------------------
+package com.example.slipapp;
+
+import android.os.Bundle;
+import android.widget.TextView;
+import androidx.appcompat.app.AppCompatActivity;
+
+public class SecondActivity extends AppCompatActivity {
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        setContentView(R.layout.activity_second);
+
+        TextView tvMessage = findViewById(R.id.tvMessage);
+        String msg = getIntent().getStringExtra("message");
+        tvMessage.setText(msg != null ? msg : "No message received");
+    }
+}
+
+
+------------------------------------------------------------------------------
+FILE: app/src/main/res/layout/activity_main.xml
+------------------------------------------------------------------------------
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:padding="24dp">
+
+    <TextView
+        android:id="@+id/tvTitle"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:text="First Activity"
+        android:textSize="22sp"
+        android:textStyle="bold"
+        android:gravity="center" />
+    <Button
+        android:id="@+id/btnSend"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:text="SEND HELLO" />
+
+</LinearLayout>
+
+------------------------------------------------------------------------------
+FILE: app/src/main/res/layout/activity_second.xml
+------------------------------------------------------------------------------
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:padding="24dp">
+
+    <TextView
+        android:id="@+id/tvTitle"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:text="Second Activity"
+        android:textSize="22sp"
+        android:textStyle="bold"
+        android:gravity="center" />
+    <TextView
+        android:id="@+id/tvMessage"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:text=""
+        android:textSize="30sp"
+        android:textStyle="bold"
+        android:gravity="center" />
+
+</LinearLayout>
+
+------------------------------------------------------------------------------
+FILE: app/src/main/AndroidManifest.xml
+------------------------------------------------------------------------------
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application
+        android:allowBackup="false"
+        android:label="Hello Intent"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.AppCompat.Light.DarkActionBar">
+
+        <activity android:name=".MainActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <activity android:name=".SecondActivity" android:exported="false" />
+
+    </application>
+
+</manifest>
+

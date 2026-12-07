@@ -1,0 +1,374 @@
+==============================================================================
+SLIP NO 15
+Lab Course on Mobile Applications & Services (2416MJCP104) - F.Y. M.Sc. Cyber Security
+Rishabh Manoj Patil | Roll No. FP1118
+==============================================================================
+
+==============================================================================
+Q1. Detailed Penetration Testing Report for the Mobile Application (without actual implementation)
+==============================================================================
+
+
+1. DOCUMENT CONTROL
+-------------------
+  | Field | Value
+  | Report title | Mobile Application Penetration Testing Report - ArithmeticOperation
+  | Tester | Rishabh Manoj Patil (M.Sc. Cyber Security, Roll No. FP1118)
+  | Test type | Grey-box, paper-based assessment (no actual exploitation performed)
+  | Platform | Android (Java)
+  | Standards | OWASP MASVS / MASTG, OWASP Mobile Top 10 (2024)
+
+
+2. EXECUTIVE SUMMARY
+--------------------
+This report documents a planned penetration test of the arithmetic app. The test was carried out as a design/code analysis - the attacks are described and their expected results are documented, but no live exploitation was performed. 9 potential vulnerabilities were identified: 0 High, 4 Medium and 5 Low/Informational.
+
+3. SCOPE AND APPLICATION DESCRIPTION
+------------------------------------
+Scope: the application of Q.2 (Arithmetic Operations app).
+A single-activity app. Two EditText fields accept numbers, four buttons (Add, Subtract, Multiply, Divide) compute the result on the same screen and show it in a TextView.
+  | Item | Details
+  | In scope | APK, AndroidManifest.xml, activities, layouts, Intent communication, local data handling
+  | Out of scope | Backend servers, third-party libraries, social engineering
+  | Data flow | User input (EditText) -> Double.parseDouble() -> arithmetic -> TextView
+  | Sensitive data | Numeric values typed by the user (no personal data, no network, no storage).
+
+
+4. METHODOLOGY
+--------------
+  * Information gathering: identify package name, permissions, components and SDK versions (aapt, apkanalyzer).
+  * Static analysis: decompile with jadx / apktool, review the manifest and run MobSF to detect insecure configuration and hard-coded secrets.
+  * Dynamic analysis: run on an emulator with adb, Frida and objection; observe logs (logcat), storage and runtime behaviour.
+  * Platform interaction: test exported components with drozer and adb 'am start' using crafted Intent extras.
+  * Network testing: proxy traffic through Burp Suite (not applicable if the app is offline).
+  * Reporting: rate each issue by likelihood x impact (OWASP risk rating) and recommend remediation.
+
+5. TOOLS PLANNED
+----------------
+  | Tool | Purpose
+  | MobSF | Automated static / dynamic analysis
+  | jadx / apktool | Decompile APK, read smali and resources
+  | adb / logcat | Install, launch components, read logs, pull app data
+  | drozer | Enumerate and attack exported components
+  | Frida / objection | Runtime hooking, bypass checks
+  | Burp Suite | Intercept network traffic
+  | Android Studio Profiler | Memory / CPU behaviour
+
+
+6. TEST PLAN (EXPECTED OBSERVATIONS)
+------------------------------------
+  | TC | Test case | Method | Expected result
+  | T1 | Manifest review | jadx / MobSF | allowBackup, debuggable flag and exported components flagged
+  | T2 | Invalid / extreme input | Manual + adb input text | Crash or error on empty, long or malformed input
+  | T3 | Intent tampering | adb shell am start -n <pkg>/.SecondActivity --es key value | Activity opens with attacker-controlled data if exported
+  | T4 | Local data & logs | adb logcat, adb backup | Sensitive values visible in logs / backup
+  | T5 | Reverse engineering | jadx, apktool | Readable code, no obfuscation
+  | T6 | Runtime manipulation | Frida hook on handler methods | Validation and checks can be bypassed
+  | T7 | Screen exposure | Screenshot / recent apps | Sensitive screen captured (no FLAG_SECURE)
+
+
+7. FINDINGS SUMMARY
+-------------------
+  | ID | Vulnerability | Risk | OWASP Mobile Top 10 mapping
+  | A-01 | Unhandled NumberFormatException on empty / malformed input | Medium | M4: Insufficient Input/Output Validation
+  | G-01 | Application backup enabled (android:allowBackup="true") | Medium | M9: Insecure Data Storage
+  | G-03 | Secondary activities not explicitly protected (exported flag) | Medium | M8: Security Misconfiguration
+  | G-04 | Intent extras trusted without validation | Medium | M4: Insufficient Input/Output Validation
+  | A-02 | Division by zero / Infinity and NaN results | Low | M4: Insufficient Input/Output Validation
+  | A-03 | Numeric overflow / precision loss | Low | M4: Insufficient Input/Output Validation
+  | G-02 | No code obfuscation / shrinking in release build | Low | M7: Insufficient Binary Protections
+  | G-05 | No screenshot / screen-recording or recent-apps protection | Low | M9: Insecure Data Storage
+  | G-06 | Missing root/emulator and tamper detection | Info | M7: Insufficient Binary Protections
+
+
+8. DETAILED FINDINGS
+--------------------
+
+A-01  Unhandled NumberFormatException on empty / malformed input  [Risk: Medium]
+Affected component: MainActivity.calculate()
+Description: Double.parseDouble() is called directly on the text. Empty, '-', '.', or very long strings throw NumberFormatException which is not caught.
+Proposed attack (not executed): Submit empty text, a single '-', or 99999999999999999999 in the input field and observe the crash in logcat.
+Impact: Application crash (denial of service) with a single tap; poor reliability.
+Remediation: Check for empty input, wrap parsing in try/catch and restrict the keyboard with android:inputType.
+
+    if (s1.isEmpty()) { etNum1.setError("Enter first number"); return; }
+    try { a = Double.parseDouble(s1); }
+    catch (NumberFormatException e) { Toast.makeText(this,"Invalid number",Toast.LENGTH_SHORT).show(); return; }
+
+
+G-01  Application backup enabled (android:allowBackup="true")  [Risk: Medium]
+Affected component: AndroidManifest.xml
+Description: The default project template leaves allowBackup enabled, so app data can be extracted with 'adb backup' or cloud backup.
+Proposed attack (not executed): Run 'adb backup -f data.ab ' and extract the archive to read application data.
+Impact: Anyone with physical/USB access can copy app data (inputs, preferences, databases) without root.
+Remediation: Disable backup, or exclude sensitive files with data-extraction rules.
+
+    <application
+        android:allowBackup="false"
+        android:fullBackupContent="false" ... >
+
+
+G-03  Secondary activities not explicitly protected (exported flag)  [Risk: Medium]
+Affected component: AndroidManifest.xml
+Description: Activities that have no intent-filter must be android:exported="false". If exported (or declared with an intent-filter) any installed app can start them with crafted extras.
+Proposed attack (not executed): Run 'adb shell am start -n com.example.slipapp/.SecondActivity' (or drozer 'run app.activity.start') to open the internal screen directly.
+Impact: A malicious app can open internal screens directly, bypassing earlier validation steps.
+Remediation: Set android:exported="false" for every internal activity; keep true only for the launcher.
+
+    <activity android:name=".SecondActivity" android:exported="false" />
+
+
+G-04  Intent extras trusted without validation  [Risk: Medium]
+Affected component: Receiving Activity (getIntent().getXxxExtra)
+Description: The second activity reads extras and uses them directly. Missing/tampered/null values are not checked.
+Proposed attack (not executed): Launch the activity with adb using crafted extras (e.g. --es key '' or an extremely long value) and observe crashes or injected content.
+Impact: Crashes (NullPointerException), logic errors or injected content if the activity is ever exported or launched through adb.
+Remediation: Validate type, range and null-ness of every extra and finish() on invalid data.
+
+    String v = getIntent().getStringExtra("key");
+    if (v == null || v.length() > 100) { finish(); return; }
+
+
+A-02  Division by zero / Infinity and NaN results  [Risk: Low]
+Affected component: Division button handler
+Description: Dividing by 0 with doubles returns Infinity or NaN and with integers throws ArithmeticException.
+Proposed attack (not executed): Enter 1 and 0 and press Divide, or a number such as 99999999999 and observe incorrect output or exception.
+Impact: Crash or meaningless output shown to the user (logic flaw).
+Remediation: Validate the divisor before dividing.
+
+    if (b == 0) { tvResult.setText("Division by zero is not allowed"); return; }
+
+
+A-03  Numeric overflow / precision loss  [Risk: Low]
+Affected component: All arithmetic operations
+Description: Very large values overflow int/long or lose precision with double (0.1 + 0.2 != 0.3).
+Proposed attack (not executed): Enter 1 and 0 and press Divide, or a number such as 99999999999 and observe incorrect output or exception.
+Impact: Wrong results; in a financial setting this becomes an integrity issue.
+Remediation: Use BigDecimal and bound the input length (android:maxLength).
+
+    BigDecimal a = new BigDecimal(s1);
+    BigDecimal b = new BigDecimal(s2);
+    BigDecimal sum = a.add(b);
+
+
+G-02  No code obfuscation / shrinking in release build  [Risk: Low]
+Affected component: app/build.gradle(.kts)
+Description: minifyEnabled is false, so the APK can be decompiled (jadx/apktool) and all logic, strings and class names are readable.
+Proposed attack (not executed): Decompile the APK with jadx-gui and read the complete source, then repackage with apktool.
+Impact: Easier reverse engineering, logic tampering and repackaging.
+Remediation: Enable R8/ProGuard for the release build type and sign the release build.
+
+    buildTypes {
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+        }
+    }
+
+
+G-05  No screenshot / screen-recording or recent-apps protection  [Risk: Low]
+Affected component: Activities that show user data
+Description: Screens showing personal data can be captured by screenshots, screen recorders and the recent-apps thumbnail.
+Proposed attack (not executed): Take a screenshot / open the recent-apps list and verify sensitive data is visible.
+Impact: Information disclosure through shoulder-surfing or malware that records the screen.
+Remediation: Set FLAG_SECURE on screens showing sensitive data.
+
+    getWindow().setFlags(WindowManager.LayoutParams.FLAG_SECURE,
+                         WindowManager.LayoutParams.FLAG_SECURE);
+
+
+G-06  Missing root/emulator and tamper detection  [Risk: Info]
+Affected component: Whole application
+Description: The app does not check for a rooted device, debugger, emulator or modified (repackaged) APK.
+Proposed attack (not executed): Run the app on a rooted emulator with Frida attached; the app does not detect or block it.
+Impact: Runtime hooking (Frida/Xposed) and repackaging are easy to perform.
+Remediation: Use Play Integrity API, signature verification and debugger/root checks for sensitive apps.
+
+9. RISK RATING MATRIX
+---------------------
+  | Risk | Count | Meaning
+  | High | 0 | Fix immediately - direct compromise or crash
+  | Medium | 4 | Fix in next release
+  | Low / Info | 5 | Hardening / best practice
+
+
+10. REMEDIATION ROADMAP
+-----------------------
+  * Immediate: fix all High findings (input limits, remove plain-text secrets, real authentication).
+  * Short term: validate all input and Intent extras, set exported=false, disable backup.
+  * Long term: enable R8 obfuscation, add Play Integrity / tamper detection, adopt a secure SDLC with MobSF in CI.
+
+11. CONCLUSION
+--------------
+Although ArithmeticOperation is a simple training application, the assessment shows that common weaknesses (missing validation, trusting Intent data, insecure defaults) are present even in small apps. Implementing the remediation steps above will bring the application in line with OWASP MASVS Level 1.
+
+
+==============================================================================
+Q2. Simple Application that performs Arithmetic Operations
+==============================================================================
+
+EXPECTED OUTPUT: Enter 12 and 13, tap ADDITION -> 'Addition : 25.0'. Subtract, multiply and divide work the same way.
+
+PROJECT SETUP: New Project > Empty Views Activity > Language: Java > Package: com.example.slipapp > Min SDK 24
+Replace the default MainActivity.java, activity_main.xml and AndroidManifest.xml; add the other files shown.
+
+------------------------------------------------------------------------------
+FILE: app/src/main/java/com/example/slipapp/MainActivity.java
+------------------------------------------------------------------------------
+package com.example.slipapp;
+
+import android.os.Bundle;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.TextView;
+import android.widget.Toast;
+import androidx.appcompat.app.AppCompatActivity;
+
+public class MainActivity extends AppCompatActivity {
+    EditText etNum1, etNum2;
+    TextView tvResult;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        setContentView(R.layout.activity_main);
+
+        etNum1 = findViewById(R.id.etNum1);
+        etNum2 = findViewById(R.id.etNum2);
+        tvResult = findViewById(R.id.tvResult);
+
+        ((Button) findViewById(R.id.btnAdd)).setOnClickListener(v -> calculate('+'));
+        ((Button) findViewById(R.id.btnSub)).setOnClickListener(v -> calculate('-'));
+        ((Button) findViewById(R.id.btnMul)).setOnClickListener(v -> calculate('*'));
+        ((Button) findViewById(R.id.btnDiv)).setOnClickListener(v -> calculate('/'));
+    }
+
+    private void calculate(char op) {
+        String s1 = etNum1.getText().toString().trim();
+        String s2 = etNum2.getText().toString().trim();
+        if (s1.isEmpty()) { etNum1.setError("Enter first number"); return; }
+        if (s2.isEmpty()) { etNum2.setError("Enter second number"); return; }
+
+        double a, b;
+        try {
+            a = Double.parseDouble(s1);
+            b = Double.parseDouble(s2);
+        } catch (NumberFormatException e) {
+            Toast.makeText(this, "Invalid number", Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        double result;
+        String name;
+        switch (op) {
+            case '+': result = a + b; name = "Addition"; break;
+            case '-': result = a - b; name = "Subtraction"; break;
+            case '*': result = a * b; name = "Multiplication"; break;
+            default:
+                if (b == 0) {
+                    tvResult.setText("Division by zero is not allowed");
+                    return;
+                }
+                result = a / b; name = "Division";
+        }
+        tvResult.setText(name + " : " + result);
+    }
+}
+
+
+------------------------------------------------------------------------------
+FILE: app/src/main/res/layout/activity_main.xml
+------------------------------------------------------------------------------
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+<LinearLayout android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:padding="24dp">
+
+    <TextView
+        android:id="@+id/tvTitle"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:text="Arithmetic Operation"
+        android:textSize="22sp"
+        android:textStyle="bold"
+        android:gravity="center" />
+    <EditText
+        android:id="@+id/etNum1"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:hint="Enter first number"
+        android:inputType="numberDecimal|numberSigned" />
+    <EditText
+        android:id="@+id/etNum2"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:hint="Enter second number"
+        android:inputType="numberDecimal|numberSigned" />
+    <TextView
+        android:id="@+id/tvResult"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:text="Result"
+        android:textSize="20sp" />
+    <Button
+        android:id="@+id/btnAdd"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:text="ADDITION" />
+    <Button
+        android:id="@+id/btnSub"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:text="SUBTRACT" />
+    <Button
+        android:id="@+id/btnMul"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:text="MULTIPLY" />
+    <Button
+        android:id="@+id/btnDiv"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:text="DIVISION" />
+
+</LinearLayout>
+
+</ScrollView>
+
+------------------------------------------------------------------------------
+FILE: app/src/main/AndroidManifest.xml
+------------------------------------------------------------------------------
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application
+        android:allowBackup="false"
+        android:label="Arithmetic Operation"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.AppCompat.Light.DarkActionBar">
+
+        <activity android:name=".MainActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+    </application>
+
+</manifest>
+

@@ -1,0 +1,356 @@
+==============================================================================
+SLIP NO 9
+Lab Course on Mobile Applications & Services (2416MJCP104) - F.Y. M.Sc. Cyber Security
+Rishabh Manoj Patil | Roll No. FP1118
+==============================================================================
+
+==============================================================================
+Q1. Review the Mobile Application Source Code for Security Vulnerabilities (secure coding practices & improvements)
+==============================================================================
+
+
+1. OBJECTIVE
+------------
+To review the source code of the factorial / even-odd app (FactorialApp), identify specific security vulnerabilities, and propose secure coding practices and security improvements.
+Scope: the application of Q.2 (Factorial and Even/Odd app).
+
+2. APPLICATION OVERVIEW
+-----------------------
+The user enters a positive number. The app computes its factorial and checks whether it is even or odd, then shows the output on the next activity (passed via Intent).
+  | Item | Details
+  | Data flow | EditText -> Integer.parseInt() -> Intent extra -> ResultActivity -> factorial loop -> TextView
+  | Data handled | A single integer typed by the user (no personal data, no network).
+  | Language / Platform | Java, Android (XML layouts)
+
+
+3. REVIEW METHOD (STATIC CODE REVIEW)
+-------------------------------------
+Manual review of MainActivity.java, the second activity, the layout XML files and AndroidManifest.xml, checked against the OWASP Mobile Top 10 and OWASP MASVS (Platform, Code Quality, Resilience and Storage requirements).
+Vulnerable code pattern found in the application:
+
+    int n = Integer.parseInt(etNumber.getText().toString());
+    long fact = 1;
+    for (int i = 1; i <= n; i++) fact = fact * i;     // overflows after 20!
+    intent.putExtra("number", n);
+
+
+4. SUMMARY OF VULNERABILITIES
+-----------------------------
+  | ID | Vulnerability | Severity | Location
+  | F-01 | Algorithmic denial of service for very large numbers | High | Factorial loop (on UI thread)
+  | F-02 | Integer overflow | Medium | long fact = fact * i
+  | F-03 | NumberFormatException on empty or non-numeric input | Medium | Integer.parseInt()
+  | F-04 | Tampered Intent extra in ResultActivity | Medium | ResultActivity.getIntExtra()
+  | G-01 | Application backup enabled (android:allowBackup="true") | Medium | AndroidManifest.xml
+  | G-02 | No code obfuscation / shrinking in release build | Low | app/build.gradle(.kts)
+  | G-03 | Secondary activities not explicitly protected (exported flag) | Medium | AndroidManifest.xml
+  | G-04 | Intent extras trusted without validation | Medium | Receiving Activity (getIntent().getXxxExtra)
+  | G-05 | No screenshot / screen-recording or recent-apps protection | Low | Activities that show user data
+  | G-06 | Missing root/emulator and tamper detection | Info | Whole application
+
+
+5. DETAILED FINDINGS AND SECURE CODING FIXES
+--------------------------------------------
+
+F-01  Algorithmic denial of service for very large numbers  [High]
+Where: Factorial loop (on UI thread)
+Issue: There is no upper limit on the input. A large value (e.g. 1,000,000) with BigInteger consumes CPU and memory and freezes the UI thread (ANR).
+Impact: Application hang/crash and battery drain caused by a single request (resource-exhaustion DoS).
+Secure coding practice: Limit the input range (e.g., 1-1000) and perform heavy work on a background thread.
+
+    if (n <= 0 || n > 1000) { etNumber.setError("Enter 1 - 1000"); return; }
+
+
+F-02  Integer overflow  [Medium]
+Where: long fact = fact * i
+Issue: long overflows after 20!, silently producing wrong (even negative) results.
+Impact: Integrity error (incorrect output).
+Secure coding practice: Use BigInteger or Math.multiplyExact() to detect overflow.
+
+    BigInteger result = BigInteger.ONE;
+    for (int i = 2; i <= n; i++) result = result.multiply(BigInteger.valueOf(i));
+
+
+F-03  NumberFormatException on empty or non-numeric input  [Medium]
+Where: Integer.parseInt()
+Issue: Empty text or values larger than Integer.MAX_VALUE throw an uncaught exception.
+Impact: Crash on a single tap.
+Secure coding practice: Validate and catch the exception.
+
+    try { n = Integer.parseInt(s); } catch (NumberFormatException e) { etNumber.setError("Invalid number"); return; }
+
+
+F-04  Tampered Intent extra in ResultActivity  [Medium]
+Where: ResultActivity.getIntExtra()
+Issue: If the activity is reachable by another app or adb, an attacker can launch it with an arbitrary "number" extra (e.g. 2147483647) and trigger the DoS without using the UI.
+Impact: Remote/local DoS through activity launch.
+Secure coding practice: Set exported=false and re-validate the extra range inside ResultActivity.
+
+    int n = getIntExtra("number", 0);
+    if (n <= 0 || n > 1000) { finish(); return; }
+
+
+G-01  Application backup enabled (android:allowBackup="true")  [Medium]
+Where: AndroidManifest.xml
+Issue: The default project template leaves allowBackup enabled, so app data can be extracted with 'adb backup' or cloud backup.
+Impact: Anyone with physical/USB access can copy app data (inputs, preferences, databases) without root.
+Secure coding practice: Disable backup, or exclude sensitive files with data-extraction rules.
+
+    <application
+        android:allowBackup="false"
+        android:fullBackupContent="false" ... >
+
+
+G-02  No code obfuscation / shrinking in release build  [Low]
+Where: app/build.gradle(.kts)
+Issue: minifyEnabled is false, so the APK can be decompiled (jadx/apktool) and all logic, strings and class names are readable.
+Impact: Easier reverse engineering, logic tampering and repackaging.
+Secure coding practice: Enable R8/ProGuard for the release build type and sign the release build.
+
+    buildTypes {
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+        }
+    }
+
+
+G-03  Secondary activities not explicitly protected (exported flag)  [Medium]
+Where: AndroidManifest.xml
+Issue: Activities that have no intent-filter must be android:exported="false". If exported (or declared with an intent-filter) any installed app can start them with crafted extras.
+Impact: A malicious app can open internal screens directly, bypassing earlier validation steps.
+Secure coding practice: Set android:exported="false" for every internal activity; keep true only for the launcher.
+
+    <activity android:name=".SecondActivity" android:exported="false" />
+
+
+G-04  Intent extras trusted without validation  [Medium]
+Where: Receiving Activity (getIntent().getXxxExtra)
+Issue: The second activity reads extras and uses them directly. Missing/tampered/null values are not checked.
+Impact: Crashes (NullPointerException), logic errors or injected content if the activity is ever exported or launched through adb.
+Secure coding practice: Validate type, range and null-ness of every extra and finish() on invalid data.
+
+    String v = getIntent().getStringExtra("key");
+    if (v == null || v.length() > 100) { finish(); return; }
+
+
+G-05  No screenshot / screen-recording or recent-apps protection  [Low]
+Where: Activities that show user data
+Issue: Screens showing personal data can be captured by screenshots, screen recorders and the recent-apps thumbnail.
+Impact: Information disclosure through shoulder-surfing or malware that records the screen.
+Secure coding practice: Set FLAG_SECURE on screens showing sensitive data.
+
+    getWindow().setFlags(WindowManager.LayoutParams.FLAG_SECURE,
+                         WindowManager.LayoutParams.FLAG_SECURE);
+
+
+G-06  Missing root/emulator and tamper detection  [Info]
+Where: Whole application
+Issue: The app does not check for a rooted device, debugger, emulator or modified (repackaged) APK.
+Impact: Runtime hooking (Frida/Xposed) and repackaging are easy to perform.
+Secure coding practice: Use Play Integrity API, signature verification and debugger/root checks for sensitive apps.
+
+6. GENERAL SECURE CODING PRACTICES RECOMMENDED
+----------------------------------------------
+  * Validate and sanitise all user input (type, length, range, format) on every entry point.
+  * Never trust Intent extras - validate them and keep internal activities android:exported="false".
+  * Do not store, log, display or transmit passwords or other secrets in plain text; use Android Keystore / EncryptedSharedPreferences where storage is needed.
+  * Handle exceptions gracefully (try/catch) and show generic error messages.
+  * Disable backups, enable R8 obfuscation, remove debug logs and sign release builds.
+  * Use HTTPS with certificate validation (network security config) if any network access is added.
+  * Keep dependencies and the targetSdkVersion up to date; run MobSF / Android Lint regularly.
+
+7. CONCLUSION
+-------------
+The review identified 10 issues (1 High, 6 Medium, the rest Low/Info). Most are caused by missing input validation, trusting Intent data and default manifest settings. Applying the secure coding practices above removes the High and Medium risks and noticeably improves the security posture of the application.
+
+
+==============================================================================
+Q2. Read a positive number and display its factorial and whether the number is even or odd on the next activity (Use Intent)
+==============================================================================
+
+EXPECTED OUTPUT: Enter 5 and tap SUBMIT; the next screen shows 'Factorial of 5 = 120' and 'The number 5 is ODD'.
+
+PROJECT SETUP: New Project > Empty Views Activity > Language: Java > Package: com.example.slipapp > Min SDK 24
+Replace the default MainActivity.java, activity_main.xml and AndroidManifest.xml; add the other files shown.
+
+------------------------------------------------------------------------------
+FILE: app/src/main/java/com/example/slipapp/MainActivity.java
+------------------------------------------------------------------------------
+package com.example.slipapp;
+
+import android.content.Intent;
+import android.os.Bundle;
+import android.widget.Button;
+import android.widget.EditText;
+import androidx.appcompat.app.AppCompatActivity;
+
+public class MainActivity extends AppCompatActivity {
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        setContentView(R.layout.activity_main);
+
+        EditText etNumber = findViewById(R.id.etNumber);
+        Button btnFact = findViewById(R.id.btnFact);
+
+        btnFact.setOnClickListener(v -> {
+            String s = etNumber.getText().toString().trim();
+            if (s.isEmpty()) { etNumber.setError("Enter a positive number"); return; }
+            int n;
+            try {
+                n = Integer.parseInt(s);
+            } catch (NumberFormatException e) {
+                etNumber.setError("Enter a valid whole number");
+                return;
+            }
+            if (n <= 0 || n > 1000) {
+                etNumber.setError("Enter a number between 1 and 1000");
+                return;
+            }
+            Intent intent = new Intent(MainActivity.this, ResultActivity.class);
+            intent.putExtra("number", n);
+            startActivity(intent);
+        });
+    }
+}
+
+
+------------------------------------------------------------------------------
+FILE: app/src/main/java/com/example/slipapp/ResultActivity.java
+------------------------------------------------------------------------------
+package com.example.slipapp;
+
+import android.os.Bundle;
+import android.widget.TextView;
+import androidx.appcompat.app.AppCompatActivity;
+import java.math.BigInteger;
+
+public class ResultActivity extends AppCompatActivity {
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        setContentView(R.layout.activity_result);
+
+        int n = getIntent().getIntExtra("number", 0);
+        if (n <= 0 || n > 1000) {          // never trust incoming extras
+            finish();
+            return;
+        }
+        ((TextView) findViewById(R.id.tvFactorial)).setText("Factorial of " + n + " = " + factorial(n));
+        ((TextView) findViewById(R.id.tvEvenOdd)).setText(
+                "The number " + n + " is " + (n % 2 == 0 ? "EVEN" : "ODD"));
+    }
+
+    private static BigInteger factorial(int n) {
+        BigInteger result = BigInteger.ONE;
+        for (int i = 2; i <= n; i++) {
+            result = result.multiply(BigInteger.valueOf(i));
+        }
+        return result;
+    }
+}
+
+
+------------------------------------------------------------------------------
+FILE: app/src/main/res/layout/activity_main.xml
+------------------------------------------------------------------------------
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:padding="24dp">
+
+    <TextView
+        android:id="@+id/tvTitle"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:text="Factorial &amp; Even/Odd"
+        android:textSize="22sp"
+        android:textStyle="bold"
+        android:gravity="center" />
+    <EditText
+        android:id="@+id/etNumber"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:hint="Enter a positive number"
+        android:inputType="number" />
+    <Button
+        android:id="@+id/btnFact"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:text="SUBMIT" />
+
+</LinearLayout>
+
+------------------------------------------------------------------------------
+FILE: app/src/main/res/layout/activity_result.xml
+------------------------------------------------------------------------------
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+<LinearLayout android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:padding="24dp">
+
+    <TextView
+        android:id="@+id/tvHead"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:text="Result"
+        android:textSize="22sp"
+        android:textStyle="bold"
+        android:gravity="center" />
+    <TextView
+        android:id="@+id/tvFactorial"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:text=""
+        android:textSize="18sp" />
+    <TextView
+        android:id="@+id/tvEvenOdd"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:text=""
+        android:textSize="18sp"
+        android:textStyle="bold" />
+
+</LinearLayout>
+
+</ScrollView>
+
+------------------------------------------------------------------------------
+FILE: app/src/main/AndroidManifest.xml
+------------------------------------------------------------------------------
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application
+        android:allowBackup="false"
+        android:label="Factorial"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.AppCompat.Light.DarkActionBar">
+
+        <activity android:name=".MainActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <activity android:name=".ResultActivity" android:exported="false" />
+
+    </application>
+
+</manifest>
+
